@@ -1,0 +1,4 @@
+# Store text files with Linux line endings (the VPS runs Linux)
+* text=auto eol=lf
+*.png binary
+*.ico binary

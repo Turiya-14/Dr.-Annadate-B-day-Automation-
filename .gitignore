@@ -1,0 +1,25 @@
+# Installed libraries (re-created by `npm install`)
+node_modules/
+
+# Built app (re-created by `npm run build`)
+client/dist/
+
+# SECRETS — never commit these. Only .env.example is committed.
+.env
+.env.*
+!.env.example
+
+# The database (contains patients' names and numbers) and its backups
+server/data/*
+!server/data/.gitkeep
+backups/
+*.db
+*.db-shm
+*.db-wal
+
+# Logs and system junk
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

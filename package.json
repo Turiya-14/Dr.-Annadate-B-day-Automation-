@@ -1,0 +1,17 @@
+{
+  "name": "birthday-whatsapp-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Automatic WhatsApp birthday wishes for Dr. Amol Annadate (Express + SQLite + React PWA)",
+  "scripts": {
+    "postinstall": "npm run setup",
+    "setup": "npm ci --prefix server && npm ci --prefix client",
+    "build": "npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "dev": "concurrently -n server,client -c yellow,cyan \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "test": "npm test --prefix server"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}

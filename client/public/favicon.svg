@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F97316"/>
+      <stop offset="1" stop-color="#C2410C"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <g id="cake">
+    <!-- flame -->
+    <path d="M256 92c22 30 30 46 30 62a30 30 0 0 1-60 0c0-16 8-32 30-62z" fill="#FDE047"/>
+    <path d="M256 128c9 13 13 20 13 27a13 13 0 0 1-26 0c0-7 4-14 13-27z" fill="#FB923C"/>
+    <!-- candle -->
+    <rect x="242" y="186" width="28" height="74" rx="8" fill="#FFF7ED"/>
+    <rect x="242" y="206" width="28" height="10" fill="#FDBA74"/>
+    <rect x="242" y="232" width="28" height="10" fill="#FDBA74"/>
+    <!-- cake -->
+    <rect x="128" y="256" width="256" height="150" rx="26" fill="#FFF7ED"/>
+    <path d="M128 296c0-22 12-40 34-40h188c22 0 34 18 34 40v6c-14 0-22 16-36 16s-22-16-36-16-22 16-36 16-22-16-36-16-22 16-36 16-22-16-36-16-26 16-40 16z" fill="#FECACA"/>
+    <circle cx="184" cy="356" r="9" fill="#FB923C"/>
+    <circle cx="256" cy="366" r="9" fill="#FB923C"/>
+    <circle cx="328" cy="356" r="9" fill="#FB923C"/>
+    <!-- plate -->
+    <rect x="104" y="398" width="304" height="22" rx="11" fill="#FED7AA"/>
+  </g>
+</svg>
