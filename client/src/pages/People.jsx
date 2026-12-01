@@ -1,12 +1,13 @@
-// People — search, add, edit, delete, and switch wishes on/off per person.
+// People — search, add, edit, delete, and switch wishes on/off per person (Contacts-style list).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, downloadFile } from '../api.js';
+import { api } from '../api.js';
 import { useDebounced } from '../hooks.js';
 import { useToast } from '../toast.jsx';
-import { Avatar, Empty, ErrorBox, Spinner, Switch } from '../components/ui.jsx';
-import { ConfirmDialog } from '../components/Modal.jsx';
+import PageHeader from '../components/PageHeader.jsx';
 import PersonForm from '../components/PersonForm.jsx';
-import { PlusIcon, SearchIcon, EditIcon, TrashIcon, DownloadIcon } from '../components/Icons.jsx';
+import { Alert } from '../components/Modal.jsx';
+import { Avatar, Empty, ErrorGroup, Group, Loading, Segmented, Switch } from '../components/ui.jsx';
+import { PersonCropIcon, PlusIcon, SearchIcon } from '../components/Icons.jsx';
 import { birthdayText, formatMobile, plural } from '../utils.js';
 
 const PAGE_SIZE = 50;
@@ -27,7 +28,6 @@ export default function People() {
   const [editing, setEditing] = useState(null); // {} = new person, {id…} = edit
   const [deleting, setDeleting] = useState(null);
   const [busy, setBusy] = useState(false);
-
   const requestRef = useRef(0);
 
   const load = useCallback(
@@ -56,11 +56,11 @@ export default function People() {
   }, [load]);
 
   async function toggleWishes(person, on) {
-    // Update the screen immediately, undo if the server says no.
+    // Update the screen at once; undo if the server says no.
     setItems((list) => list.map((p) => (p.id === person.id ? { ...p, opted_in: on ? 1 : 0 } : p)));
     try {
       await api(`/people/${person.id}`, { method: 'PATCH', body: { opted_in: on ? 1 : 0 } });
-      toast(on ? `Wishes ON for ${person.name}` : `Wishes OFF for ${person.name}`, 'success');
+      toast(on ? `Wishes on for ${person.name}` : `Wishes off for ${person.name}`, 'success');
     } catch (err) {
       setItems((list) => list.map((p) => (p.id === person.id ? person : p)));
       toast(err.message, 'error');
@@ -82,6 +82,7 @@ export default function People() {
       setTotal((t) => t - 1);
       toast(`${deleting.name} deleted`, 'success');
       setDeleting(null);
+      setEditing(null);
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -89,106 +90,97 @@ export default function People() {
     }
   }
 
-  async function exportCsv() {
-    try {
-      await downloadFile('/people/export', 'birthdays.csv');
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  }
+  const filtered = Boolean(query || status);
 
   return (
-    <div className="stack">
-      <div className="search-box">
-        <SearchIcon size={20} />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search name or mobile"
-          aria-label="Search name or mobile"
-          enterKeyHint="search"
-        />
-      </div>
-
-      <div className="filters">
-        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter">
-          <option value="">Everyone</option>
-          <option value="opted_in">Wishes ON</option>
-          <option value="opted_out">Wishes OFF</option>
-        </select>
-        <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
-          <option value="name">Sort: Name</option>
-          <option value="birthday">Sort: Birthday (Jan → Dec)</option>
-          <option value="recent">Sort: Recently added</option>
-        </select>
-      </div>
-
-      <div className="row-between">
-        <span className="muted">{loading && page === 1 ? 'Loading…' : plural(total, 'person', 'people')}</span>
-        <div className="row-gap">
-          <button type="button" className="btn btn-secondary btn-small" onClick={exportCsv} aria-label="Download all as CSV">
-            <DownloadIcon size={18} /> CSV
+    <>
+      <PageHeader
+        title="People"
+        actions={
+          <button type="button" className="nav-btn" onClick={() => setEditing({})} aria-label="Add person">
+            <PlusIcon size={22} />
           </button>
-          <button type="button" className="btn btn-primary btn-small" onClick={() => setEditing({})}>
-            <PlusIcon size={18} /> Add
-          </button>
-        </div>
+        }
+      />
+
+      <div className="searchbar">
+        <SearchIcon size={16} />
+        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, number or village" aria-label="Search" enterKeyHint="search" />
       </div>
 
-      {error && <ErrorBox message={error} onRetry={() => load(1)} />}
+      <Segmented
+        label="Filter"
+        value={status}
+        onChange={setStatus}
+        options={[
+          ['', 'All'],
+          ['opted_in', 'Wishes On'],
+          ['opted_out', 'Wishes Off'],
+        ]}
+      />
 
-      {!loading && !error && items.length === 0 && (
-        <Empty emoji="👥" title={query || status ? 'Nobody matches' : 'No people yet'}>
-          {query || status ? 'Try another search.' : 'Add a person, or upload your Excel/CSV file from the Upload tab.'}
-        </Empty>
-      )}
+      <div className="toolbar">
+        <span>{loading && page === 1 ? 'Loading…' : plural(total, 'person', 'people')}</span>
+        <select className="menu-select" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
+          <option value="name">Sort by Name</option>
+          <option value="birthday">Sort by Birthday</option>
+          <option value="recent">Recently Added</option>
+        </select>
+      </div>
 
-      <ul className="list">
-        {items.map((p) => (
-          <li key={p.id} className={`list-item person${p.opted_in ? '' : ' is-muted'}`}>
-            <Avatar name={p.name} muted={!p.opted_in} />
-            <div className="list-main">
-              <div className="list-title">{p.name}</div>
-              <div className="list-sub">{formatMobile(p.mobile)}</div>
-              <div className="list-sub">🎂 {birthdayText(p)}</div>
-              {p.notes && <div className="list-note">{p.notes}</div>}
-              <div className="person-actions">
-                <button type="button" className="link-btn" onClick={() => setEditing(p)}>
-                  <EditIcon size={16} /> Edit
-                </button>
-                <button type="button" className="link-btn danger" onClick={() => setDeleting(p)}>
-                  <TrashIcon size={16} /> Delete
-                </button>
+      {error && <ErrorGroup message={error} onRetry={() => load(1)} />}
+
+      {!error && (
+        <Group>
+          {loading && items.length === 0 && <Loading />}
+          {!loading && items.length === 0 && (
+            <Empty icon={<PersonCropIcon size={44} />} title={filtered ? 'No Results' : 'No People Yet'}>
+              {filtered ? 'Try a different search.' : 'Tap + to add someone, or upload your Excel file.'}
+            </Empty>
+          )}
+          {items.map((p) => (
+            <div
+              key={p.id}
+              className={`row has-avatar tappable${p.opted_in ? '' : ' is-muted'}`}
+              role="button"
+              tabIndex={0}
+              onClick={() => setEditing(p)}
+              onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setEditing(p))}
+              aria-label={`Edit ${p.name}`}
+            >
+              <Avatar name={p.name} muted={!p.opted_in} />
+              <div className="row-main">
+                <div className="row-title">{p.name}</div>
+                <div className="row-sub">
+                  {formatMobile(p.mobile)} · {birthdayText(p)}
+                </div>
+                {p.notes && <div className="row-note">{p.notes}</div>}
               </div>
+              <Switch checked={Boolean(p.opted_in)} onChange={(on) => toggleWishes(p, on)} label={`Birthday wishes for ${p.name}`} />
             </div>
-            <div className="person-toggle">
-              <Switch checked={Boolean(p.opted_in)} onChange={(on) => toggleWishes(p, on)} />
-              <span className="tiny muted">{p.opted_in ? 'Wishes on' : 'Wishes off'}</span>
-            </div>
-          </li>
-        ))}
-      </ul>
-
-      {loading && page === 1 && items.length === 0 && <Spinner />}
-      {items.length < total && (
-        <button type="button" className="btn btn-secondary btn-block" onClick={() => load(page + 1)} disabled={loading}>
-          {loading ? 'Loading…' : `Load more (${total - items.length} left)`}
-        </button>
+          ))}
+          {items.length < total && (
+            <button type="button" className="row row-action" onClick={() => load(page + 1)} disabled={loading}>
+              {loading ? 'Loading…' : `Load More (${(total - items.length).toLocaleString('en-IN')} left)`}
+            </button>
+          )}
+        </Group>
       )}
 
-      {editing && <PersonForm person={editing.id ? editing : null} onSaved={onSaved} onClose={() => setEditing(null)} />}
+      {editing && (
+        <PersonForm person={editing.id ? editing : null} onSaved={onSaved} onClose={() => setEditing(null)} onDelete={(p) => setDeleting(p)} />
+      )}
       {deleting && (
-        <ConfirmDialog
-          title="Delete this person?"
-          message={`${deleting.name} (${formatMobile(deleting.mobile)}) will be removed. Their old messages stay in the log.`}
+        <Alert
+          title={`Delete ${deleting.name}?`}
+          message="They will be removed from the list. Their old messages stay in the log."
           confirmLabel="Delete"
-          danger
+          destructive
           busy={busy}
           onConfirm={confirmDelete}
           onCancel={() => setDeleting(null)}
         />
       )}
-    </div>
+    </>
   );
 }

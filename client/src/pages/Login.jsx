@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '../auth.jsx';
+import { Group } from '../components/ui.jsx';
 
 export default function Login() {
   const { login } = useAuth();
@@ -22,27 +23,22 @@ export default function Login() {
 
   return (
     <div className="login-page">
-      <form className="login-card" onSubmit={submit}>
-        <img src="/pwa-192x192.png" alt="" width="72" height="72" className="login-logo" />
-        <h1 className="login-title">वाढदिवस शुभेच्छा</h1>
-        <p className="login-sub">Birthday Wishes · Dr. Amol Annadate</p>
+      <form className="login" onSubmit={submit}>
+        <img src="/pwa-192x192.png" alt="" className="app-icon" />
+        <h1>Birthday Wishes</h1>
+        <p className="login-sub">Dr. Amol Annadate</p>
 
-        {error && (
-          <div className="alert alert-error" role="alert">
-            {error}
-          </div>
-        )}
+        <Group footer={error ? <span className="inline-error">{error}</span> : null}>
+          <label className="row">
+            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" autoComplete="username" autoCapitalize="none" aria-label="Username" required />
+          </label>
+          <label className="row">
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete="current-password" aria-label="Password" required />
+          </label>
+        </Group>
 
-        <label className="field">
-          <span className="field-label">Username</span>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" required />
-        </label>
-        <label className="field">
-          <span className="field-label">Password</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-        </label>
-        <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
-          {busy ? 'Logging in…' : 'Log in'}
+        <button type="submit" className="btn btn-filled btn-block" disabled={busy || !password}>
+          {busy ? 'Logging In…' : 'Log In'}
         </button>
       </form>
     </div>

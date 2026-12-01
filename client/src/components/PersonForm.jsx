@@ -1,17 +1,17 @@
-// PersonForm.jsx — the Add / Edit person form (opens in a Modal).
+// PersonForm.jsx — Add / Edit a person, in an iPhone-style sheet (like editing a contact).
 import { useState } from 'react';
 import { api } from '../api.js';
 import { MONTHS, formatMobile } from '../utils.js';
-import { Modal } from './Modal.jsx';
-import { Switch } from './ui.jsx';
+import { Sheet } from './Modal.jsx';
+import { Group, Switch } from './ui.jsx';
 
 const LANGUAGES = [
-  { value: 'mr', label: 'Marathi (मराठी)' },
-  { value: 'hi', label: 'Hindi (हिंदी)' },
+  { value: 'mr', label: 'Marathi' },
+  { value: 'hi', label: 'Hindi' },
   { value: 'en', label: 'English' },
 ];
 
-export default function PersonForm({ person, onSaved, onClose }) {
+export default function PersonForm({ person, onSaved, onClose, onDelete }) {
   const editing = Boolean(person?.id);
   const [form, setForm] = useState(() => ({
     name: person?.name || '',
@@ -27,9 +27,10 @@ export default function PersonForm({ person, onSaved, onClose }) {
   const [error, setError] = useState('');
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const complete = form.name.trim() && form.mobile.trim() && form.dob_day && form.dob_month;
 
-  async function submit(e) {
-    e.preventDefault();
+  async function save() {
+    if (!complete || saving) return;
     setSaving(true);
     setError('');
     try {
@@ -45,82 +46,94 @@ export default function PersonForm({ person, onSaved, onClose }) {
   }
 
   return (
-    <Modal
-      title={editing ? 'Edit person' : 'Add person'}
+    <Sheet
+      title={editing ? 'Edit Person' : 'New Person'}
       onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
-            Cancel
-          </button>
-          <button type="submit" form="person-form" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-        </>
-      }
+      doneLabel={saving ? 'Saving…' : editing ? 'Save' : 'Add'}
+      onDone={save}
+      doneDisabled={!complete || saving}
     >
-      <form id="person-form" onSubmit={submit} className="form">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
         {error && (
-          <div className="alert alert-error" role="alert">
+          <p className="inline-error" role="alert" style={{ padding: '0 16px 12px' }}>
             {error}
-          </div>
+          </p>
         )}
 
-        <label className="field">
-          <span className="field-label">Name</span>
-          <input value={form.name} onChange={set('name')} required maxLength={120} autoComplete="off" placeholder="e.g. आरव पाटील" />
-          <span className="field-hint">This name goes into the WhatsApp message.</span>
-        </label>
+        <Group footer="The name is used in the WhatsApp message.">
+          <label className="row">
+            <input value={form.name} onChange={set('name')} placeholder="Name" maxLength={120} autoComplete="off" aria-label="Name" />
+          </label>
+          <label className="row">
+            <input value={form.mobile} onChange={set('mobile')} placeholder="WhatsApp number" inputMode="tel" autoComplete="off" aria-label="WhatsApp number" />
+          </label>
+        </Group>
 
-        <label className="field">
-          <span className="field-label">WhatsApp mobile number</span>
-          <input value={form.mobile} onChange={set('mobile')} required inputMode="tel" autoComplete="off" placeholder="98765 43210" />
-        </label>
-
-        <fieldset className="field">
-          <legend className="field-label">Birthday</legend>
-          <div className="dob-row">
-            <select value={form.dob_day} onChange={set('dob_day')} required aria-label="Day">
-              <option value="">Day</option>
+        <Group header="Birthday" footer="Year is optional.">
+          <label className="row">
+            <span className="row-main">Day</span>
+            <select className="menu-select" value={form.dob_day} onChange={set('dob_day')} aria-label="Day">
+              <option value="">Choose</option>
               {Array.from({ length: 31 }, (_, i) => (
                 <option key={i + 1} value={i + 1}>
                   {i + 1}
                 </option>
               ))}
             </select>
-            <select value={form.dob_month} onChange={set('dob_month')} required aria-label="Month">
-              <option value="">Month</option>
+          </label>
+          <label className="row">
+            <span className="row-main">Month</span>
+            <select className="menu-select" value={form.dob_month} onChange={set('dob_month')} aria-label="Month">
+              <option value="">Choose</option>
               {MONTHS.map((m, i) => (
                 <option key={m} value={i + 1}>
                   {m}
                 </option>
               ))}
             </select>
-            <input value={form.dob_year} onChange={set('dob_year')} inputMode="numeric" maxLength={4} placeholder="Year" aria-label="Year (optional)" />
+          </label>
+          <label className="row">
+            <span className="row-label">Year</span>
+            <input className="input-right" value={form.dob_year} onChange={set('dob_year')} inputMode="numeric" maxLength={4} placeholder="Optional" aria-label="Year" />
+          </label>
+        </Group>
+
+        <Group>
+          <label className="row">
+            <span className="row-main">Language</span>
+            <select className="menu-select" value={form.language} onChange={set('language')} aria-label="Language">
+              {LANGUAGES.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="row">
+            <span className="row-main">Send Birthday Wishes</span>
+            <Switch checked={form.opted_in} onChange={(v) => setForm((f) => ({ ...f, opted_in: v }))} label="Send birthday wishes" />
           </div>
-          <span className="field-hint">Year is optional.</span>
-        </fieldset>
+        </Group>
 
-        <label className="field">
-          <span className="field-label">Language</span>
-          <select value={form.language} onChange={set('language')}>
-            {LANGUAGES.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Group header="Notes">
+          <label className="row">
+            <textarea value={form.notes} onChange={set('notes')} rows={3} maxLength={1000} placeholder="Village, other number…" aria-label="Notes" />
+          </label>
+        </Group>
 
-        <div className="field">
-          <Switch checked={form.opted_in} onChange={(v) => setForm((f) => ({ ...f, opted_in: v }))} label="Send birthday wishes" />
-        </div>
-
-        <label className="field">
-          <span className="field-label">Notes (optional)</span>
-          <textarea value={form.notes} onChange={set('notes')} rows={2} maxLength={1000} />
-        </label>
+        {editing && onDelete && (
+          <Group>
+            <button type="button" className="row row-destructive" onClick={() => onDelete(person)}>
+              Delete Person
+            </button>
+          </Group>
+        )}
       </form>
-    </Modal>
+    </Sheet>
   );
 }

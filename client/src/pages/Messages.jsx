@@ -1,9 +1,10 @@
-// Messages — the log of every send attempt (tap one to see Turiya's reply).
+// Message Log — every send attempt; tap one to see Turiya's reply.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useDebounced } from '../hooks.js';
-import { Badge, Empty, ErrorBox, Spinner } from '../components/ui.jsx';
-import { SearchIcon } from '../components/Icons.jsx';
+import PageHeader from '../components/PageHeader.jsx';
+import { Empty, ErrorGroup, Group, Loading, Segmented } from '../components/ui.jsx';
+import { AlertCircle, CheckCircle, ChevronRight, LogIcon, SearchIcon } from '../components/Icons.jsx';
 import { formatDateTime, formatMobile, plural, prettyJson } from '../utils.js';
 
 const PAGE_SIZE = 50;
@@ -48,40 +49,45 @@ export default function Messages() {
     load(1);
   }, [load]);
 
+  const filtered = Boolean(status || kind || date || search);
+
   return (
-    <div className="stack">
-      <div className="segmented" role="tablist" aria-label="Status">
-        {[
+    <>
+      <PageHeader title="Message Log" />
+
+      <div className="searchbar">
+        <SearchIcon size={16} />
+        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or number" aria-label="Search" />
+      </div>
+
+      <Segmented
+        label="Status"
+        value={status}
+        onChange={setStatus}
+        options={[
           ['', 'All'],
           ['sent', 'Sent'],
           ['failed', 'Failed'],
-        ].map(([value, label]) => (
-          <button key={value || 'all'} type="button" role="tab" aria-selected={status === value} className={status === value ? 'active' : ''} onClick={() => setStatus(value)}>
-            {label}
-          </button>
-        ))}
-      </div>
+        ]}
+      />
 
-      <div className="filters">
-        <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Type">
-          <option value="">All types</option>
-          <option value="birthday">Birthday wishes</option>
-          <option value="test">Test messages</option>
-        </select>
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
-      </div>
-
-      <div className="search-box">
-        <SearchIcon size={20} />
-        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or mobile" aria-label="Search name or mobile" />
-      </div>
-
-      <div className="row-between">
-        <span className="muted">{loading && page === 1 ? 'Loading…' : plural(total, 'message')}</span>
-        {(status || kind || date || search) && (
+      <Group>
+        <label className="row">
+          <span className="row-main">Type</span>
+          <select className="menu-select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Type">
+            <option value="">All</option>
+            <option value="birthday">Birthday Wishes</option>
+            <option value="test">Test Messages</option>
+          </select>
+        </label>
+        <label className="row">
+          <span className="row-main">Date</span>
+          <input type="date" className="date-input" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
+        </label>
+        {filtered && (
           <button
             type="button"
-            className="link-btn"
+            className="row row-action"
             onClick={() => {
               setStatus('');
               setKind('');
@@ -89,53 +95,71 @@ export default function Messages() {
               setSearch('');
             }}
           >
-            Clear filters
+            Clear Filters
           </button>
         )}
+      </Group>
+
+      <div className="toolbar">
+        <span>{loading && page === 1 ? 'Loading…' : plural(total, 'message')}</span>
       </div>
 
-      {error && <ErrorBox message={error} onRetry={() => load(1)} />}
-      {!loading && !error && items.length === 0 && <Empty emoji="📭" title="No messages yet">Messages appear here after the first send.</Empty>}
+      {error && <ErrorGroup message={error} onRetry={() => load(1)} />}
 
-      <ul className="list">
-        {items.map((m) => {
-          const open = openId === m.id;
-          return (
-            <li key={m.id} className="list-item log-item">
-              <button type="button" className="log-head" onClick={() => setOpenId(open ? null : m.id)} aria-expanded={open}>
-                <div className="list-main">
-                  <div className="list-title">{m.name || '—'}</div>
-                  <div className="list-sub">
-                    {formatMobile(m.mobile)} · {formatDateTime(m.sent_at)}
+      {!error && (
+        <Group>
+          {loading && items.length === 0 && <Loading />}
+          {!loading && items.length === 0 && (
+            <Empty icon={<LogIcon size={40} />} title="No Messages">
+              Messages appear here after the first send.
+            </Empty>
+          )}
+          {items.map((m) => {
+            const open = openId === m.id;
+            return (
+              <div key={m.id} className="row-wrap">
+                <button type="button" className="row" onClick={() => setOpenId(open ? null : m.id)} aria-expanded={open}>
+                  <div className="row-main">
+                    <div className="row-title">{m.name || '—'}</div>
+                    <div className="row-sub">
+                      {formatMobile(m.mobile)} · {formatDateTime(m.sent_at)}
+                    </div>
+                    {(m.dry_run || m.kind === 'test') && (
+                      <div className="tags">
+                        {m.kind === 'test' && <span className="tag tag-blue">Test message</span>}
+                        {m.dry_run ? <span className="tag tag-orange">Test mode</span> : null}
+                      </div>
+                    )}
                   </div>
-                  <div className="badges">
-                    {m.status === 'sent' ? <Badge tone="green">✓ Sent</Badge> : <Badge tone="red">Failed</Badge>}
-                    {m.kind === 'test' && <Badge tone="blue">Test message</Badge>}
-                    {m.dry_run ? <Badge tone="amber">Dry run</Badge> : null}
-                    <Badge tone="grey">{m.template}</Badge>
+                  {m.status === 'sent' ? (
+                    <span className="status text-green">
+                      <CheckCircle size={17} /> Sent
+                    </span>
+                  ) : (
+                    <span className="status text-red">
+                      <AlertCircle size={17} /> Failed
+                    </span>
+                  )}
+                  <ChevronRight className={`row-chevron${open ? ' open' : ''}`} />
+                </button>
+                {open && (
+                  <div style={{ padding: '0 16px 14px' }}>
+                    <div className="row-note">
+                      {formatDateTime(m.sent_at, { full: true })} · template {m.template} · reply from the API:
+                    </div>
+                    <pre className="code">{prettyJson(m.api_response)}</pre>
                   </div>
-                </div>
-                <span className={`chevron${open ? ' open' : ''}`} aria-hidden="true">
-                  ›
-                </span>
-              </button>
-              {open && (
-                <div className="log-body">
-                  <div className="tiny muted">Sent at {formatDateTime(m.sent_at, { full: true })} · Reply from the API:</div>
-                  <pre className="code">{prettyJson(m.api_response)}</pre>
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-
-      {loading && page === 1 && items.length === 0 && <Spinner />}
-      {items.length < total && (
-        <button type="button" className="btn btn-secondary btn-block" onClick={() => load(page + 1)} disabled={loading}>
-          {loading ? 'Loading…' : `Load more (${total - items.length} left)`}
-        </button>
+                )}
+              </div>
+            );
+          })}
+          {items.length < total && (
+            <button type="button" className="row row-action" onClick={() => load(page + 1)} disabled={loading}>
+              {loading ? 'Loading…' : `Load More (${(total - items.length).toLocaleString('en-IN')} left)`}
+            </button>
+          )}
+        </Group>
       )}
-    </div>
+    </>
   );
 }

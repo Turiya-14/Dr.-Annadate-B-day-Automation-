@@ -1,5 +1,6 @@
-// toast.jsx — small pop-up messages at the bottom ("Saved", "Deleted" …)
+// toast.jsx — short notices that drop in from the top, like iPhone banners ("Saved", "Deleted" …)
 import { createContext, useCallback, useContext, useState } from 'react';
+import { CheckCircle, AlertCircle } from './components/Icons.jsx';
 
 const ToastContext = createContext(() => {});
 let nextId = 1;
@@ -9,17 +10,18 @@ export function ToastProvider({ children }) {
 
   const show = useCallback((text, type = 'info') => {
     const id = nextId++;
-    setToasts((list) => [...list, { id, text, type }]);
-    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), type === 'error' ? 6000 : 3500);
+    setToasts((list) => [...list.slice(-2), { id, text, type }]);
+    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), type === 'error' ? 5000 : 2800);
   }, []);
 
   return (
     <ToastContext.Provider value={show}>
       {children}
-      <div className="toasts" role="status" aria-live="polite">
+      <div className="banners" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.type}`}>
-            {t.text}
+          <div key={t.id} className={`banner banner-${t.type}`}>
+            {t.type === 'error' ? <AlertCircle size={20} /> : <CheckCircle size={20} />}
+            <span>{t.text}</span>
           </div>
         ))}
       </div>

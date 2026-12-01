@@ -1,21 +1,23 @@
-// Layout.jsx — the frame around every screen: top bar, "test mode" notice, bottom tabs.
+// Layout.jsx — the frame around every screen: the page itself + the frosted tab bar.
 import { NavLink, Outlet, useLocation } from 'react-router';
-import { useEffect } from 'react';
-import { HomeIcon, PeopleIcon, UploadIcon, MessageIcon, SettingsIcon } from './Icons.jsx';
+import { useEffect, useMemo } from 'react';
+import { HomeIcon, PeopleIcon, UploadIcon, LogIcon, GearIcon } from './Icons.jsx';
+import { AppInfoContext } from './PageHeader.jsx';
 import { useApi } from '../hooks.js';
 
 const TABS = [
-  { to: '/', label: 'Home', icon: HomeIcon, title: 'Birthdays' },
+  { to: '/', label: 'Today', icon: HomeIcon, title: 'Birthdays' },
   { to: '/people', label: 'People', icon: PeopleIcon, title: 'People' },
-  { to: '/upload', label: 'Upload', icon: UploadIcon, title: 'Upload data' },
-  { to: '/messages', label: 'Log', icon: MessageIcon, title: 'Message log' },
-  { to: '/settings', label: 'Settings', icon: SettingsIcon, title: 'Settings' },
+  { to: '/upload', label: 'Upload', icon: UploadIcon, title: 'Upload' },
+  { to: '/messages', label: 'Log', icon: LogIcon, title: 'Message Log' },
+  { to: '/settings', label: 'Settings', icon: GearIcon, title: 'Settings' },
 ];
 
 export default function Layout() {
   const location = useLocation();
   const current = TABS.find((t) => (t.to === '/' ? location.pathname === '/' : location.pathname.startsWith(t.to))) || TABS[0];
   const settings = useApi('/settings');
+  const appInfo = useMemo(() => ({ dryRun: Boolean(settings.data?.dryRun) }), [settings.data]);
 
   useEffect(() => {
     document.title = `${current.title} · Birthday Wishes`;
@@ -23,34 +25,23 @@ export default function Layout() {
   }, [current]);
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="topbar-inner">
-          <div>
-            <div className="topbar-kicker">वाढदिवस शुभेच्छा · Dr. Annadate</div>
-            <h1 className="topbar-title">{current.title}</h1>
+    <AppInfoContext.Provider value={appInfo}>
+      <div className="app">
+        <main className="page">
+          <Outlet />
+        </main>
+
+        <nav className="tabbar" aria-label="Main">
+          <div className="tabbar-inner">
+            {TABS.map(({ to, label, icon: TabIcon }) => (
+              <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `tab${isActive ? ' tab-active' : ''}`}>
+                <TabIcon size={26} />
+                <span>{label}</span>
+              </NavLink>
+            ))}
           </div>
-        </div>
-      </header>
-
-      {settings.data?.dryRun && (
-        <div className="test-banner" role="note">
-          <strong>Test mode (DRY_RUN)</strong> — messages are only logged, nothing is sent on WhatsApp.
-        </div>
-      )}
-
-      <main className="content">
-        <Outlet />
-      </main>
-
-      <nav className="tabbar" aria-label="Main">
-        {TABS.map(({ to, label, icon: TabIcon }) => (
-          <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `tab${isActive ? ' tab-active' : ''}`}>
-            <TabIcon size={24} />
-            <span>{label}</span>
-          </NavLink>
-        ))}
-      </nav>
-    </div>
+        </nav>
+      </div>
+    </AppInfoContext.Provider>
   );
 }

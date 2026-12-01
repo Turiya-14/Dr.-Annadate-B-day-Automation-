@@ -42,6 +42,11 @@ export function dayLabel(ymd, todayYmd) {
   return ymdFmt.format(new Date(ymdToUtc(ymd)));
 }
 
+/** "2026-12-01" → "Tuesday 1 December" (shown small above the big title) */
+export function eyebrowDate(ymd) {
+  return new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(ymdToUtc(ymd)));
+}
+
 export function longDate(ymd) {
   return new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(ymdToUtc(ymd)));
 }
