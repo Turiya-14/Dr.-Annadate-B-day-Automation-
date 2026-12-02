@@ -1,10 +1,12 @@
 // ---------------------------------------------------------------------------
-// turiya.js — sends the WhatsApp template message through the Turiya API.
+// turiya.js — talks to the Turiya WhatsApp API (app.turiyainfotech.com).
 //
-// POST {TURIYA_BASE_URL}/REST/directApi/message
-// headers: key, wabaNumber, content-type: application/json
+// Send:   POST {TURIYA_BASE_URL}/REST/directApi/message
+// Check:  POST {TURIYA_BASE_URL}/REST/directApi/getTemplateList  (read-only)
+// Headers (as in Turiya's API page): Key, wabaNumber, content-type: application/json
 //
-// With DRY_RUN=true nothing is sent: we only record what WOULD have been sent.
+// With DRY_RUN=true nothing is SENT: we only record what WOULD have been sent.
+// The connection check is read-only, so it works in DRY_RUN too.
 // ---------------------------------------------------------------------------
 import { config, turiyaConfigured } from '../config.js';
 
@@ -18,8 +20,8 @@ export function messageUrl() {
 }
 
 /**
- * The JSON body sent to Turiya. NOTE: the spec did not name the recipient
- * field; "to" is the standard WhatsApp Cloud API field — confirm with Turiya.
+ * The JSON body sent to Turiya — matches the "Template- Text" example in
+ * Turiya's Postman collection ("to" = mobile with country code, e.g. 919876543210).
  */
 export function buildTemplatePayload({ to, name }) {
   return {
@@ -48,6 +50,45 @@ function bodyLooksLikeError(body) {
   return ['error', 'failed', 'fail', 'failure'].includes(status);
 }
 
+function missingSettings() {
+  const t = config.turiya;
+  const missing = [];
+  if (!t.baseUrl) missing.push('TURIYA_BASE_URL');
+  if (!t.apiKey) missing.push('TURIYA_API_KEY');
+  if (!t.wabaNumber) missing.push('WABA_NUMBER');
+  return missing;
+}
+
+/** One POST to Turiya. Returns { ok, response: { http_status, body } | { error } }. */
+async function postToTuriya(path, payload) {
+  try {
+    const res = await fetch(`${config.turiya.baseUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        Key: config.turiya.apiKey,
+        wabaNumber: config.turiya.wabaNumber,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload ?? {}),
+      signal: AbortSignal.timeout(config.turiya.timeoutMs),
+    });
+    const text = await res.text();
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text.slice(0, 4000);
+    }
+    return { ok: res.ok && !bodyLooksLikeError(body), response: { http_status: res.status, body } };
+  } catch (err) {
+    const message =
+      err.name === 'TimeoutError'
+        ? `Turiya did not answer within ${config.turiya.timeoutMs / 1000} seconds`
+        : `Could not reach Turiya: ${err.cause?.code || err.message}`;
+    return { ok: false, response: { error: message } };
+  }
+}
+
 /**
  * Sends one birthday template.
  * @returns {Promise<{ ok: boolean, dryRun: boolean, response: object|string }>}
@@ -72,32 +113,75 @@ export async function sendBirthdayTemplate({ to, name }) {
     };
   }
 
-  try {
-    const res = await fetch(messageUrl(), {
-      method: 'POST',
-      headers: {
-        key: config.turiya.apiKey,
-        wabaNumber: config.turiya.wabaNumber,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(config.turiya.timeoutMs),
-    });
-    const text = await res.text();
-    let body;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text.slice(0, 4000);
-    }
-    const ok = res.ok && !bodyLooksLikeError(body);
-    if (!ok) console.warn(`[turiya] send to ${to} failed: HTTP ${res.status} ${typeof body === 'string' ? body : JSON.stringify(body)}`);
-    return { ok, dryRun: false, response: { http_status: res.status, body } };
-  } catch (err) {
-    const message = err.name === 'TimeoutError'
-      ? `Turiya did not answer within ${config.turiya.timeoutMs / 1000} seconds`
-      : `Could not reach Turiya: ${err.cause?.code || err.message}`;
-    console.warn(`[turiya] send to ${to} failed: ${message}`);
-    return { ok: false, dryRun: false, response: { error: message } };
+  const result = await postToTuriya('/REST/directApi/message', payload);
+  if (!result.ok) {
+    const r = result.response;
+    console.warn(`[turiya] send to ${to} failed: ${r.error || `HTTP ${r.http_status} ${typeof r.body === 'string' ? r.body : JSON.stringify(r.body)}`}`);
   }
+  return { ok: result.ok, dryRun: false, response: result.response };
+}
+
+// ---------- connection check (read-only) ----------
+
+const NAME_KEYS = /^(name|template_?name|elementname)$/i;
+
+/** Finds every template-like object (has a name) anywhere in Turiya's reply. */
+function findTemplates(node, found = []) {
+  if (Array.isArray(node)) {
+    node.forEach((n) => findTemplates(n, found));
+  } else if (node && typeof node === 'object') {
+    const nameKey = Object.keys(node).find((k) => NAME_KEYS.test(k) && typeof node[k] === 'string');
+    if (nameKey) found.push({ name: node[nameKey], raw: node });
+    Object.values(node).forEach((v) => {
+      if (v && typeof v === 'object') findTemplates(v, found);
+    });
+  }
+  return found;
+}
+
+function pick(obj, regex) {
+  if (!obj || typeof obj !== 'object') return null;
+  const key = Object.keys(obj).find((k) => regex.test(k));
+  const value = key ? obj[key] : null;
+  if (value && typeof value === 'object') return value.code ?? value.name ?? JSON.stringify(value);
+  return value ?? null;
+}
+
+/**
+ * Asks Turiya for the template list. Sends NO WhatsApp message.
+ * Tells us: does the key work, and does our template exist (and in which language / status).
+ */
+export async function checkConnection() {
+  const missing = missingSettings();
+  if (missing.length) {
+    return { ok: false, keyWorks: false, error: `Missing in server/.env: ${missing.join(', ')}` };
+  }
+  const result = await postToTuriya('/REST/directApi/getTemplateList', {});
+  if (!result.ok) {
+    const r = result.response;
+    const status = r.http_status;
+    let error = r.error || `Turiya answered with an error (HTTP ${status})`;
+    if (status === 401 || status === 403) error = 'Turiya refused the key or WABA number (not authorised). Check both values.';
+    return { ok: false, keyWorks: false, error, response: r };
+  }
+
+  const templates = findTemplates(result.response.body);
+  const wanted = config.turiya.templateName.toLowerCase();
+  const matches = templates.filter((t) => t.name.toLowerCase() === wanted);
+  const summary = matches.map((m) => ({
+    name: m.name,
+    language: pick(m.raw, /^(language|lang|languagecode)$/i),
+    status: pick(m.raw, /^(status|templatestatus|approvalstatus)$/i),
+  }));
+  return {
+    ok: true,
+    keyWorks: true,
+    templateName: config.turiya.templateName,
+    templateLang: config.turiya.templateLang,
+    templateFound: matches.length > 0,
+    templateMatches: summary,
+    templateCount: templates.length,
+    otherTemplates: [...new Set(templates.map((t) => t.name))].slice(0, 30),
+    response: result.response,
+  };
 }

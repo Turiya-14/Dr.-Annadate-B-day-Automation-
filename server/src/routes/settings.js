@@ -3,8 +3,14 @@ import { Router } from 'express';
 import { config, turiyaConfigured } from '../config.js';
 import { TZ } from '../lib/dates.js';
 import { nextRun } from '../scheduler.js';
+import { checkConnection } from '../services/turiya.js';
 
 const router = Router();
+
+// Read-only check: does the API key work, and is our template there? Sends NO message.
+router.post('/turiya-check', async (req, res) => {
+  res.json(await checkConnection());
+});
 
 function maskEnd(value, visible = 4) {
   if (!value) return null;

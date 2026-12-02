@@ -8,15 +8,31 @@ import os from 'node:os';
 import path from 'node:path';
 
 const FAIL_NUMBER = '917000000099'; // the fake Turiya rejects this one
-const received = []; // every request the fake Turiya got
+const received = []; // every message request the fake Turiya got
+let templateListHeaders = null;
+let rejectKey = false;
 
 const fakeTuriya = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
     const json = JSON.parse(body || '{}');
-    received.push({ method: req.method, url: req.url, headers: req.headers, body: json });
     res.setHeader('content-type', 'application/json');
+    if (req.url === '/REST/directApi/getTemplateList') {
+      templateListHeaders = req.headers;
+      if (rejectKey) {
+        res.statusCode = 401;
+        return res.end(JSON.stringify({ message: 'Invalid key' }));
+      }
+      return res.end(JSON.stringify({
+        status: 'success',
+        data: [
+          { templateName: 'mar_birthday', language: 'mr', status: 'APPROVED' },
+          { templateName: 'diwali_offer', language: 'en', status: 'APPROVED' },
+        ],
+      }));
+    }
+    received.push({ method: req.method, url: req.url, headers: req.headers, body: json });
     if (json.to === FAIL_NUMBER) {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: { message: 'Invalid recipient' } }));
@@ -273,6 +289,25 @@ test('send-test sends to one number and logs it as a test', async () => {
 
   const bad = await call('POST', '/send-test', { mobile: '123' });
   assert.equal(bad.status, 400);
+});
+
+test('connection check reads the template list (sends no message)', async () => {
+  const before = received.length;
+  const ok = await call('POST', '/turiya-check');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.ok, true);
+  assert.equal(ok.data.keyWorks, true);
+  assert.equal(ok.data.templateFound, true);
+  assert.deepEqual(ok.data.templateMatches, [{ name: 'mar_birthday', language: 'mr', status: 'APPROVED' }]);
+  assert.equal(templateListHeaders.key, 'test-key-abc');
+  assert.equal(templateListHeaders.wabanumber, '919999999999');
+  assert.equal(received.length, before, 'no WhatsApp message may be sent by the check');
+
+  rejectKey = true;
+  const bad = await call('POST', '/turiya-check');
+  rejectKey = false;
+  assert.equal(bad.data.ok, false);
+  assert.match(bad.data.error, /refused the key/);
 });
 
 test('stats and settings never expose the API key', async () => {

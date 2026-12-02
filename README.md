@@ -86,17 +86,17 @@ deployment (section 4).
 
 1. In `server/.env` fill in:
    ```ini
-   TURIYA_BASE_URL=https://...        # from Turiya, without /REST/... at the end
-   TURIYA_API_KEY=...                 # secret!
+   TURIYA_BASE_URL=https://app.turiyainfotech.com   # from Turiya's "API Information" page
+   TURIYA_API_KEY=...                 # the "Key" on that page — secret!
    WABA_NUMBER=91XXXXXXXXXX           # the WhatsApp Business number
    TEMPLATE_NAME=mar_birthday
    TEMPLATE_LANG=mr                   # must match the approved template's language
    ```
-2. Keep `DRY_RUN=true`, restart, open **Message log**, tap a message and compare the
-   request shown there with Turiya's documentation. ⚠️ The spec did not name the
-   **recipient field**; the app sends it as `"to": "91XXXXXXXXXX"` (standard WhatsApp
-   Cloud API). If Turiya uses another name, change it in `server/src/services/turiya.js`
-   (function `buildTemplatePayload`) — it's the only place.
+   (The old address `cpaasreseller.notify24x7.com` in Turiya's Postman file no longer exists.)
+2. Keep `DRY_RUN=true`, restart, then **Settings → Check Turiya Connection**. This only
+   reads your template list (no message is sent) and tells you whether the key works and
+   whether `mar_birthday` is there and approved. The request format (`"to"`, `type: template`,
+   `language.policy: deterministic`) matches Turiya's own Postman example.
 3. Set `DRY_RUN=false`, restart (`pm2 restart birthday-app` on the VPS).
 4. **Settings → Send a test message** to your own number. Check WhatsApp and the reply in
    the log.

@@ -26,6 +26,7 @@ export default function Settings() {
       {loading && !data && <Loading />}
       {error && !data && <ErrorGroup message={error} onRetry={() => reload()} />}
       {data && <SendingGroup s={data} />}
+      <ConnectionGroup />
       <TestMessageGroup dryRun={data?.dryRun} />
       <InstallGroup />
       <DataGroup onPassword={() => setSheet('password')} />
@@ -81,6 +82,58 @@ function SendingGroup({ s }) {
       <InfoRow icon={<RowIcon color="blue"><GlobeIcon size={18} /></RowIcon>} label="API Address">
         {s.turiya.baseUrl || notSet}
       </InfoRow>
+    </Group>
+  );
+}
+
+// Read-only check with Turiya: is the key right, and is the template there? Sends no message.
+function ConnectionGroup() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+
+  async function check() {
+    setBusy(true);
+    setResult(null);
+    try {
+      setResult(await api('/turiya-check', { method: 'POST' }));
+    } catch (err) {
+      setResult({ ok: false, error: err.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  let footer = 'Asks Turiya for your template list to confirm the API key works. No message is sent.';
+  if (result && !result.ok) footer = <span className="text-red">{result.error}</span>;
+  if (result?.ok) {
+    const m = result.templateMatches?.[0];
+    const langMismatch = m?.language && String(m.language).toLowerCase() !== String(result.templateLang).toLowerCase();
+    footer = result.templateFound ? (
+      <>
+        <span className="text-green">Connected — the API key works.</span> Template “{result.templateName}” found
+        {m?.language ? `, language ${m.language}` : ''}
+        {m?.status ? `, status ${m.status}` : ''}.
+        {langMismatch && <span className="text-red"> The language differs from TEMPLATE_LANG ({result.templateLang}) in server/.env.</span>}
+      </>
+    ) : (
+      <>
+        <span className="text-green">Connected — the API key works.</span>{' '}
+        <span className="text-red">But template “{result.templateName}” was not found.</span>
+        {result.otherTemplates?.length ? ` Templates on this account: ${result.otherTemplates.join(', ')}.` : ''}
+      </>
+    );
+  }
+
+  return (
+    <Group header="Connection" footer={footer}>
+      <NavRow
+        icon={<RowIcon color="green"><GlobeIcon size={18} /></RowIcon>}
+        label={busy ? 'Checking…' : 'Check Turiya Connection'}
+        chevron={false}
+        disabled={busy}
+        detail={result ? (result.ok ? <span className="text-green">OK</span> : <span className="text-red">Problem</span>) : undefined}
+        onClick={check}
+      />
     </Group>
   );
 }
