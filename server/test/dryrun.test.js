@@ -50,6 +50,17 @@ test('DRY_RUN logs but never sends, and does not send twice', async () => {
   assert.equal(logged.body.to, '919000000002');
 });
 
+test('missed 08:00 run is caught up once, only between 08:00 and 21:00', async () => {
+  const { catchUpIfMissed } = await import('../src/scheduler.js');
+  const { getJobStatus } = await import('../src/services/birthdays.js');
+  const t = nowInIndia();
+  assert.equal(catchUpIfMissed({ ...t, hour: 7, minute: 59 }), false, 'too early');
+  assert.equal(catchUpIfMissed({ ...t, hour: 21, minute: 0 }), false, 'too late at night');
+  assert.equal(catchUpIfMissed({ ...t, hour: 10, minute: 0 }), true, 'missed → catch up');
+  while (getJobStatus().running) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(catchUpIfMissed({ ...t, hour: 10, minute: 15 }), false, 'already done today');
+});
+
 test('the Settings "send for real" test message reaches Turiya even in DRY_RUN', async () => {
   const { sendBirthdayTemplate } = await import('../src/services/turiya.js');
   const result = await sendBirthdayTemplate({ to: '919000000003', name: 'Test', forceLive: true });
