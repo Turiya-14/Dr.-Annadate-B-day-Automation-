@@ -26,7 +26,7 @@ B'day_automation/
 │   ├── src/pages/          ← Login, Dashboard, People, Upload, Messages, Settings
 │   └── public/             ← icons + sample_birthdays.csv
 ├── sample-data/sample_birthdays.csv
-├── deploy/nginx-birthday.conf
+├── deploy/setup-vps.sh      ← one-command VPS setup (see section 4)
 └── ecosystem.config.cjs    ← pm2 settings for the VPS
 ```
 
@@ -154,118 +154,82 @@ A send counts as **failed** if the HTTP status is not 2xx, or the reply contains
 
 ## 4. Deploy to the Hostinger VPS (Ubuntu)
 
-You need: the VPS IP address, SSH access (root password or key from Hostinger hPanel),
-and a (sub)domain, e.g. `birthdays.yourdomain.com`.
+It works like putting a website online, with one difference: this app is a **program that keeps
+running** (it sends the wishes at 08:00 every day). The setup script installs what that needs
+(Node.js, pm2, an nginx site, HTTPS) and **does not touch other websites** on the server.
 
-### 4.1 Point the domain at the VPS
-In your domain's DNS add an **A record**: `birthdays` → `<VPS IP>`. (Takes 5–30 minutes.)
+You type the commands in the VPS **web console** (hPanel → VPS → Browser terminal), as root.
 
-### 4.2 Log in and install the tools
-```bash
-ssh root@<VPS IP>
-
-# a normal user for the app (safer than running as root)
-adduser appuser            # choose a password
-usermod -aG sudo appuser
-su - appuser
-
-# Node.js 24 LTS, git, nginx, build tools
-curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
-sudo apt-get install -y nodejs git nginx build-essential python3 sqlite3
-node --version             # should print v24.x
-sudo npm install -g pm2
-```
-
-### 4.3 Put the code on the VPS
-First create the app folder (on the VPS):
-```bash
-sudo mkdir -p /var/www/birthday-app && sudo chown appuser:appuser /var/www/birthday-app
-```
-**Option A — GitHub (recommended):** push this folder to a **private** GitHub repo, then on the VPS:
-```bash
-git clone https://github.com/<you>/<repo>.git /var/www/birthday-app
-```
-**Option B — upload from Windows.** In PowerShell, in the project folder on your PC. This packs the
-code but **leaves out** `node_modules` (Windows-only files), the built app, your `.env` and the database:
+### 4.1 Code on GitHub (private repository)
+Create an empty **Private** repository on github.com (no README), then on your PC, in the project folder:
 ```powershell
-tar --exclude=node_modules --exclude=dist --exclude=.env --exclude=data -czf birthday-app.tgz server client sample-data deploy package.json package-lock.json ecosystem.config.cjs README.md
-scp birthday-app.tgz appuser@<VPS IP>:~/
+git remote add origin https://github.com/<you>/<repo>.git
+git push -u origin main
 ```
-then on the VPS: `tar -xzf ~/birthday-app.tgz -C /var/www/birthday-app && rm ~/birthday-app.tgz`
+`.env`, the database and `node_modules` are never uploaded (see `.gitignore`).
 
-### 4.4 Install, configure, build
+### 4.2 DNS record
+In your domain's DNS add an **A record**: `birthdays` → `<VPS IP>` (takes 5–30 minutes).
+No domain? Use the VPS's free Hostinger name `srvXXXXXX.hstgr.cloud` (hPanel → VPS → Overview).
+
+### 4.3 Let the VPS read the private repository (once)
 ```bash
+apt update && apt install -y git
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -N "" -C "vps-deploy" -f ~/.ssh/birthday_deploy
+cat ~/.ssh/birthday_deploy.pub
+```
+Copy the line it prints → GitHub repo → **Settings → Deploy keys → Add deploy key** (title `vps`,
+leave "Allow write access" **off**) → **Add key**.
+
+### 4.4 Download the code
+```bash
+GIT_SSH_COMMAND="ssh -i ~/.ssh/birthday_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone git@github.com:<you>/<repo>.git /var/www/birthday-app
 cd /var/www/birthday-app
-npm install                       # installs server + client
-cp server/.env.example server/.env
-nano server/.env                  # edit, then Ctrl+O Enter (save), Ctrl+X (exit)
-```
-In `server/.env` on the VPS set: `HOST=127.0.0.1`, `NODE_ENV=production`, a new random
-`JWT_SECRET`, your `ADMIN_PASSWORD`, `DRY_RUN`, and the Turiya values. Then:
-```bash
-chmod 600 server/.env             # only you can read the secrets
-npm run build
-npm test                          # optional: should say "pass 24"
+git config core.sshCommand "ssh -i ~/.ssh/birthday_deploy -o IdentitiesOnly=yes"
 ```
 
-### 4.5 Start it with pm2 (keeps it running 24/7)
+### 4.5 Run the setup script
 ```bash
-pm2 start ecosystem.config.cjs
-pm2 save
-pm2 startup                       # prints a command — copy it and run it (starts the app after reboots)
-pm2 logs birthday-app             # should show "running on http://127.0.0.1:3000" — Ctrl+C to exit
+bash deploy/setup-vps.sh birthdays.yourdomain.com
 ```
-⚠️ Never run more than **one** copy (`instances: 1`) — two copies would send every wish twice.
+It asks for three things: a **password for the app**, the **Turiya API key**, the **WABA number**.
+It finishes in **test mode** (nothing is sent). If the DNS record already works it also gets the
+free HTTPS certificate (certbot asks for an email and to accept Let's Encrypt's terms); if not, it
+prints the one `certbot` command to run later. Running the script again is safe.
 
-### 4.6 nginx (makes the app reachable on your domain)
+### 4.6 Load the data and test
+1. Open **https://birthdays.yourdomain.com** and log in (`admin` + the password you chose).
+2. **Upload** → choose `112-Vaijapur_for_app.xlsx` → **Check File** → **Add**.
+3. **Settings → Check Turiya Connection** → must say "Connected … template found".
+4. **Settings → Test Message** → your number → **Send for real** → check WhatsApp.
+
+### 4.7 Go live
+Only when the test arrived **and the copy on your PC is not running** (two copies = double wishes):
 ```bash
-sudo cp deploy/nginx-birthday.conf /etc/nginx/sites-available/birthday
-sudo nano /etc/nginx/sites-available/birthday     # replace birthdays.example.com with your domain
-sudo ln -s /etc/nginx/sites-available/birthday /etc/nginx/sites-enabled/
-sudo nginx -t                                     # must say "syntax is ok"
-sudo systemctl reload nginx
+birthday go-live
 ```
 
-### 4.7 Firewall
-```bash
-sudo ufw allow OpenSSH
-sudo ufw allow 'Nginx Full'
-sudo ufw enable
-```
-(Port 3000 stays closed to the internet — only nginx talks to the app.)
-
-### 4.8 Free HTTPS certificate (certbot)
-```bash
-sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d birthdays.yourdomain.com  # choose "redirect" if asked
-sudo certbot renew --dry-run                      # checks auto-renewal works
-```
-Open **https://birthdays.yourdomain.com** → log in. 🎉
-
-### 4.9 Install on phones
-- **Android (Chrome):** open the address → ⋮ menu → **Install app** (or Settings → Install app).
+### 4.8 Install on phones
+- **Android (Chrome):** open the address → ⋮ menu → **Install app**.
 - **iPhone (Safari):** open the address → **Share** → **Add to Home Screen** → Add.
 
 ---
 
-## 5. Everyday commands on the VPS
+## 5. Everyday commands on the VPS (web console)
 
 | Task | Command |
 |---|---|
-| Is it running? | `pm2 status` |
-| See the logs | `pm2 logs birthday-app` |
-| Restart (after editing `.env`) | `pm2 restart birthday-app` |
-| Forgot the password | `cd /var/www/birthday-app/server && npm run reset-password -- "NewPassword123"` |
-| Update to new code | `cd /var/www/birthday-app && git pull && npm install && npm run build && pm2 restart birthday-app` |
+| Is it running? | `birthday status` |
+| What did it do? (logs) | `birthday logs` |
+| Restart (after editing `server/.env`) | `birthday restart` |
+| Get new code from GitHub | `birthday update` |
+| Real sending on / off | `birthday go-live` / `birthday test-mode` |
+| Backup now | `birthday backup` |
+| Forgot the app password | `birthday reset-password "NewPassword123"` |
 
-### Backups (important — the database holds all the data)
-Everything is in one file: `server/data/birthday.db`. Daily backup at 02:00, keep 30 days:
-```bash
-mkdir -p ~/backups
-crontab -e        # add this ONE line at the bottom:
-0 2 * * * sqlite3 /var/www/birthday-app/server/data/birthday.db ".backup '/home/appuser/backups/birthday-$(date +\%F).db'" && find /home/appuser/backups -name 'birthday-*.db' -mtime +30 -delete
-```
-Also: **Settings → Download all people (CSV)** for a copy on your phone/PC.
+A database backup also runs **automatically every night** (kept 30 days in `/home/birthday/backups`).
+Also: **Settings → Export All People (CSV)** for a copy on your phone or PC.
 
 ---
 
@@ -312,8 +276,8 @@ Also: **Settings → Download all people (CSV)** for a copy on your phone/PC.
 | "No admin user yet" | Put `ADMIN_PASSWORD` in `server/.env` (first start only). |
 | Messages "Failed" | Message log → tap the message → read Turiya's reply. Common: wrong API key / WABA number, template name or language not approved, number not on WhatsApp. |
 | Marathi names look like `à¤…` | The CSV was not UTF-8. In Excel: *Save As → CSV UTF-8*. Or upload the `.xlsx` directly. |
-| Website shows "502 Bad Gateway" | The app is not running: `pm2 status`, `pm2 logs birthday-app`. |
-| Wishes didn't go out at 08:00 | `pm2 logs birthday-app` — look for `[job]` lines. Check `DRY_RUN` in `.env`. |
+| Website shows "502 Bad Gateway" | The app is not running: `birthday status`, then `birthday logs` for the reason. |
+| Wishes didn't go out at 08:00 | `birthday logs` — look for `[job]` lines. Still in test mode? Run `birthday go-live`. |
 | Phone shows old version | Close and reopen the app (it updates itself automatically). |
 
 Secrets live only in `server/.env` (never committed — see `.gitignore`).
