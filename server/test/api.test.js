@@ -7,7 +7,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-const FAIL_NUMBER = '917000000099'; // the fake Turiya rejects this one
+const FAIL_NUMBER = '917000000099'; // the fake Turiya rejects this one (HTTP 400)
+const FAIL_200_NUMBER = '917000000098'; // rejected Turiya-style: "200 OK" with an error inside
 const received = []; // every message request the fake Turiya got
 let templateListHeaders = null;
 let rejectKey = false;
@@ -21,8 +22,8 @@ const fakeTuriya = http.createServer((req, res) => {
     if (req.url === '/REST/directApi/getTemplateList') {
       templateListHeaders = req.headers;
       if (rejectKey) {
-        res.statusCode = 401;
-        return res.end(JSON.stringify({ message: 'Invalid key' }));
+        // Real Turiya behaviour: HTTP 200 with the error inside the body
+        return res.end(JSON.stringify([{ errorDescription: 'InvalidKey', errorCode: 1051 }]));
       }
       return res.end(JSON.stringify({
         status: 'success',
@@ -33,7 +34,9 @@ const fakeTuriya = http.createServer((req, res) => {
       }));
     }
     received.push({ method: req.method, url: req.url, headers: req.headers, body: json });
-    if (json.to === FAIL_NUMBER) {
+    if (json.to === FAIL_200_NUMBER) {
+      res.end(JSON.stringify([{ errorDescription: 'InvalidRecipient', errorCode: 1100 }]));
+    } else if (json.to === FAIL_NUMBER) {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: { message: 'Invalid recipient' } }));
     } else {
@@ -289,6 +292,12 @@ test('send-test sends to one number and logs it as a test', async () => {
 
   const bad = await call('POST', '/send-test', { mobile: '123' });
   assert.equal(bad.status, 400);
+
+  // Turiya-style error ("200 OK" with errorCode inside) must be logged as FAILED, not sent
+  const rejected = await call('POST', '/send-test', { mobile: FAIL_200_NUMBER.slice(2), name: 'X' });
+  assert.equal(rejected.data.ok, false);
+  assert.equal(rejected.data.message.status, 'failed');
+  assert.match(rejected.data.message.api_response, /InvalidRecipient/);
 });
 
 test('connection check reads the template list (sends no message)', async () => {
@@ -307,16 +316,16 @@ test('connection check reads the template list (sends no message)', async () => 
   const bad = await call('POST', '/turiya-check');
   rejectKey = false;
   assert.equal(bad.data.ok, false);
-  assert.match(bad.data.error, /refused the key/);
+  assert.match(bad.data.error, /refused the key.*InvalidKey/);
 
-  // The hidden key copied from Turiya's screen ("…XX") is caught before calling Turiya.
+  // A key with * or • (copied from a hidden display) is caught before calling Turiya.
   const { config } = await import('../src/config.js');
   const realKey = config.turiya.apiKey;
-  config.turiya.apiKey = '0123abcd45XX'; // made-up example of a hidden key
+  config.turiya.apiKey = '0123abcd45••'; // made-up example
   const masked = await call('POST', '/turiya-check');
   config.turiya.apiKey = realKey;
   assert.equal(masked.data.ok, false);
-  assert.match(masked.data.error, /hidden version/);
+  assert.match(masked.data.error, /hidden key/);
 });
 
 test('stats and settings never expose the API key', async () => {

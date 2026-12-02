@@ -49,3 +49,10 @@ test('DRY_RUN logs but never sends, and does not send twice', async () => {
   assert.equal(logged.dry_run, true);
   assert.equal(logged.body.to, '919000000002');
 });
+
+test('the Settings "send for real" test message reaches Turiya even in DRY_RUN', async () => {
+  const { sendBirthdayTemplate } = await import('../src/services/turiya.js');
+  const result = await sendBirthdayTemplate({ to: '919000000003', name: 'Test', forceLive: true });
+  assert.equal(result.dryRun, false);
+  assert.equal(contacted, 1, 'exactly one real request');
+});

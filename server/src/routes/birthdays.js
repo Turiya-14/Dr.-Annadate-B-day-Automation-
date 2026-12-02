@@ -105,8 +105,10 @@ router.post('/send-test', async (req, res) => {
   const mobileCheck = normalizeMobile(req.body?.mobile);
   if (!mobileCheck.ok) return res.status(400).json({ error: mobileCheck.error });
   const name = cleanName(req.body?.name) || 'Test';
+  // "Send for real" switch in Settings: one real message even while DRY_RUN is on.
+  const forceLive = req.body?.forceLive === true;
 
-  const result = await sendBirthdayTemplate({ to: mobileCheck.mobile, name });
+  const result = await sendBirthdayTemplate({ to: mobileCheck.mobile, name, forceLive });
   const message = logMessage({
     personId: null,
     name,

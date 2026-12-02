@@ -41,13 +41,26 @@ export function buildTemplatePayload({ to, name }) {
   };
 }
 
-/** Some APIs answer "200 OK" but put an error inside the reply. Catch that too. */
+/**
+ * Turiya answers "200 OK" even for errors, e.g. [{"errorDescription":"InvalidKey","errorCode":1051}].
+ * So we look inside the reply too.
+ */
 function bodyLooksLikeError(body) {
+  if (Array.isArray(body)) return body.length > 0 && body.every((item) => bodyLooksLikeError(item));
   if (!body || typeof body !== 'object') return false;
-  if (body.error || body.errors) return true;
+  if (body.error || body.errors || body.errorCode || body.errorDescription) return true;
   if (body.success === false) return true;
   const status = String(body.status ?? '').toLowerCase();
   return ['error', 'failed', 'fail', 'failure'].includes(status);
+}
+
+/** Turiya's own error text, e.g. "InvalidKey (1051)", if the reply holds one. */
+function turiyaErrorText(body) {
+  const item = Array.isArray(body) ? body[0] : body;
+  if (!item || typeof item !== 'object') return null;
+  const desc = item.errorDescription || item.error?.message || item.error || item.message;
+  if (!desc) return null;
+  return `${typeof desc === 'string' ? desc : JSON.stringify(desc)}${item.errorCode ? ` (${item.errorCode})` : ''}`;
 }
 
 /** Plain-language problem with the Turiya settings in .env, or null when they look fine. */
@@ -58,10 +71,7 @@ export function settingsProblem() {
   if (!t.apiKey) missing.push('TURIYA_API_KEY');
   if (!t.wabaNumber) missing.push('WABA_NUMBER');
   if (missing.length) return `Missing in server/.env: ${missing.join(', ')}`;
-  // Turiya's web page hides the end of the key as "XX" — that version does not work.
-  if (/x{2,}$/i.test(t.apiKey) || /[*•]/.test(t.apiKey)) {
-    return 'TURIYA_API_KEY looks like the hidden version from the Turiya screen (it ends in XX or has *). Paste the full key.';
-  }
+  if (/[*•]/.test(t.apiKey)) return 'TURIYA_API_KEY contains * or • — that looks like a hidden key. Paste the real key.';
   if (/[\s"']/.test(t.apiKey)) return 'TURIYA_API_KEY contains spaces or quotes. Paste only the key itself.';
   if (!/^\d{10,15}$/.test(t.wabaNumber)) return 'WABA_NUMBER must be digits only with country code, e.g. 919876543210.';
   return null;
@@ -99,12 +109,14 @@ async function postToTuriya(path, payload) {
 
 /**
  * Sends one birthday template.
+ * forceLive: really send even in DRY_RUN — used ONLY by the single "test message" in Settings,
+ * so the setup can be checked while the daily sending stays in test mode.
  * @returns {Promise<{ ok: boolean, dryRun: boolean, response: object|string }>}
  */
-export async function sendBirthdayTemplate({ to, name }) {
+export async function sendBirthdayTemplate({ to, name, forceLive = false }) {
   const payload = buildTemplatePayload({ to, name });
 
-  if (config.dryRun) {
+  if (config.dryRun && !forceLive) {
     console.log(`[turiya] DRY_RUN — would send "${payload.template.name}" to ${to} (${payload.template.components[0].parameters[0].text})`);
     return {
       ok: true,
@@ -163,8 +175,11 @@ export async function checkConnection() {
   if (!result.ok) {
     const r = result.response;
     const status = r.http_status;
-    let error = r.error || `Turiya answered with an error (HTTP ${status})`;
-    if (status === 401 || status === 403) error = 'Turiya refused the key or WABA number (not authorised). Check both values.';
+    const said = turiyaErrorText(r.body);
+    let error = r.error || (said ? `Turiya says: ${said}` : `Turiya answered with an error (HTTP ${status})`);
+    if (status === 401 || status === 403 || /invalid ?key/i.test(said || '')) {
+      error = `Turiya refused the key or WABA number${said ? ` (${said})` : ''}. Check both values in server/.env.`;
+    }
     return { ok: false, keyWorks: false, error, response: r };
   }
 

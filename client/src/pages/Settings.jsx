@@ -6,7 +6,7 @@ import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import { Alert, Sheet } from '../components/Modal.jsx';
-import { ErrorGroup, Group, InfoRow, Loading, NavRow, RowIcon } from '../components/ui.jsx';
+import { ErrorGroup, Group, InfoRow, Loading, NavRow, RowIcon, Switch } from '../components/ui.jsx';
 import {
   CalendarIcon, ClockIcon, DocIcon, DownloadIcon, GlobeIcon, InstallIcon, KeyIcon, LockIcon, ModeIcon, PhoneIcon, TrashIcon,
 } from '../components/Icons.jsx';
@@ -142,6 +142,7 @@ function TestMessageGroup({ dryRun }) {
   const toast = useToast();
   const [mobile, setMobile] = useState('');
   const [name, setName] = useState('');
+  const [forceLive, setForceLive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
 
@@ -150,7 +151,7 @@ function TestMessageGroup({ dryRun }) {
     setBusy(true);
     setResult(null);
     try {
-      const data = await api('/send-test', { method: 'POST', body: { mobile, name } });
+      const data = await api('/send-test', { method: 'POST', body: { mobile, name, forceLive: Boolean(dryRun && forceLive) } });
       setResult({ ok: true, data });
       toast(data.dryRun ? 'Logged (test mode)' : 'Test message sent', 'success');
     } catch (err) {
@@ -168,7 +169,9 @@ function TestMessageGroup({ dryRun }) {
         : 'Turiya accepted the message. Check WhatsApp on that phone.'
       : <span className="text-red">{result.error}</span>
     : dryRun
-      ? 'Test mode is on, so this only shows what would be sent.'
+      ? forceLive
+        ? 'This ONE message will really be sent on WhatsApp. Daily sending stays in test mode.'
+        : 'Test mode is on, so this only shows what would be sent. Turn on “Send for real” to receive it on WhatsApp.'
       : 'Sends the birthday template to one number, to check that everything works.';
 
   return (
@@ -191,6 +194,12 @@ function TestMessageGroup({ dryRun }) {
           <span className="row-label">Name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Test" aria-label="Name in the message" />
         </label>
+        {dryRun && (
+          <div className="row">
+            <span className="row-main">Send for real</span>
+            <Switch checked={forceLive} onChange={setForceLive} label="Send this test message for real" />
+          </div>
+        )}
         <button type="submit" className="row row-action" disabled={busy || !mobile.trim()}>
           {busy ? 'Sending…' : 'Send Test Message'}
         </button>

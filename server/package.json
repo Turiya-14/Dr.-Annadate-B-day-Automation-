@@ -12,7 +12,8 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node --test \"test/*.test.js\"",
-    "reset-password": "node scripts/reset-password.js"
+    "reset-password": "node scripts/reset-password.js",
+    "set-key": "node scripts/set-turiya-key.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
