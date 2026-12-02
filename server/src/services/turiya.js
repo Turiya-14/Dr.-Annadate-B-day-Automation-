@@ -50,13 +50,21 @@ function bodyLooksLikeError(body) {
   return ['error', 'failed', 'fail', 'failure'].includes(status);
 }
 
-function missingSettings() {
+/** Plain-language problem with the Turiya settings in .env, or null when they look fine. */
+export function settingsProblem() {
   const t = config.turiya;
   const missing = [];
   if (!t.baseUrl) missing.push('TURIYA_BASE_URL');
   if (!t.apiKey) missing.push('TURIYA_API_KEY');
   if (!t.wabaNumber) missing.push('WABA_NUMBER');
-  return missing;
+  if (missing.length) return `Missing in server/.env: ${missing.join(', ')}`;
+  // Turiya's web page hides the end of the key as "XX" — that version does not work.
+  if (/x{2,}$/i.test(t.apiKey) || /[*•]/.test(t.apiKey)) {
+    return 'TURIYA_API_KEY looks like the hidden version from the Turiya screen (it ends in XX or has *). Paste the full key.';
+  }
+  if (/[\s"']/.test(t.apiKey)) return 'TURIYA_API_KEY contains spaces or quotes. Paste only the key itself.';
+  if (!/^\d{10,15}$/.test(t.wabaNumber)) return 'WABA_NUMBER must be digits only with country code, e.g. 919876543210.';
+  return null;
 }
 
 /** One POST to Turiya. Returns { ok, response: { http_status, body } | { error } }. */
@@ -105,12 +113,9 @@ export async function sendBirthdayTemplate({ to, name }) {
     };
   }
 
-  if (!turiyaConfigured()) {
-    return {
-      ok: false,
-      dryRun: false,
-      response: { error: 'Turiya is not set up: fill TURIYA_BASE_URL, TURIYA_API_KEY, WABA_NUMBER, TEMPLATE_NAME and TEMPLATE_LANG in server/.env' },
-    };
+  const problem = turiyaConfigured() ? settingsProblem() : 'Turiya is not set up: fill TURIYA_BASE_URL, TURIYA_API_KEY, WABA_NUMBER, TEMPLATE_NAME and TEMPLATE_LANG in server/.env';
+  if (problem) {
+    return { ok: false, dryRun: false, response: { error: problem } };
   }
 
   const result = await postToTuriya('/REST/directApi/message', payload);
@@ -152,10 +157,8 @@ function pick(obj, regex) {
  * Tells us: does the key work, and does our template exist (and in which language / status).
  */
 export async function checkConnection() {
-  const missing = missingSettings();
-  if (missing.length) {
-    return { ok: false, keyWorks: false, error: `Missing in server/.env: ${missing.join(', ')}` };
-  }
+  const problem = settingsProblem();
+  if (problem) return { ok: false, keyWorks: false, error: problem };
   const result = await postToTuriya('/REST/directApi/getTemplateList', {});
   if (!result.ok) {
     const r = result.response;

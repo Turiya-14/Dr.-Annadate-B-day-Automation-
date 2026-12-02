@@ -308,6 +308,15 @@ test('connection check reads the template list (sends no message)', async () => 
   rejectKey = false;
   assert.equal(bad.data.ok, false);
   assert.match(bad.data.error, /refused the key/);
+
+  // The hidden key copied from Turiya's screen ("…XX") is caught before calling Turiya.
+  const { config } = await import('../src/config.js');
+  const realKey = config.turiya.apiKey;
+  config.turiya.apiKey = '0123abcd45XX'; // made-up example of a hidden key
+  const masked = await call('POST', '/turiya-check');
+  config.turiya.apiKey = realKey;
+  assert.equal(masked.data.ok, false);
+  assert.match(masked.data.error, /hidden version/);
 });
 
 test('stats and settings never expose the API key', async () => {
