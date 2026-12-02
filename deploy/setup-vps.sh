@@ -2,21 +2,23 @@
 # =====================================================================
 #  Birthday Wishes app — VPS setup for Ubuntu. Safe to run again.
 #
-#  Run as root from inside the cloned project folder:
+#  Run as root from inside the downloaded project folder:
 #      bash deploy/setup-vps.sh birthdays.yourdomain.com
 #
 #  What it does (each step prints what it is doing):
-#   1. checks the server
-#   2. installs nginx, Node.js 24, pm2, certbot (keeps what is already there)
+#   1. checks the server (and that nginx's current settings are healthy)
+#   2. installs only MISSING system programs (nothing already there is upgraded)
+#      and a private Node.js 24 used by this app alone (/opt/birthday-node)
 #   3. creates a user "birthday" that runs the app (not root = safer)
 #   4. installs + builds the app and runs its tests
 #   5. creates server/.env — asks for the app password, Turiya key, WABA number
-#   6. starts the app with pm2 (starts again by itself after a reboot)
-#   7. connects your web address with nginx
-#   8. gets a free HTTPS certificate (once the DNS record points here)
+#   6. starts the app with its own pm2 (starts again by itself after a reboot)
+#   7. adds ONE nginx site for your address (switched off again if nginx rejects it)
+#   8. gets a free HTTPS certificate for that address only
 #   + installs the "birthday" command and a daily database backup
 #
-#  Other websites on this server are not touched.
+#  Made for shared servers: other websites, the system's Node.js and
+#  other pm2 apps are not changed.
 # =====================================================================
 set -euo pipefail
 
@@ -27,15 +29,23 @@ APP_HOME="/home/$APP_USER"
 PORT="${PORT:-3007}"
 ENV_FILE="$APP_DIR/server/.env"
 NGINX_SITE="/etc/nginx/sites-available/birthday-app"
+NGINX_LINK="/etc/nginx/sites-enabled/birthday-app"
+NODE_MAJOR_WANTED=24
+NODE_DIR="/opt/birthday-node"   # this app's own Node.js; the system's Node.js is left alone
+APP_PATH="$NODE_DIR/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+PM2_UNIT="/etc/systemd/system/pm2-$APP_USER.service"
 
 step() { echo; echo -e "\033[1;34m▶ $*\033[0m"; }
 ok()   { echo -e "  \033[1;32m✓\033[0m $*"; }
 warn() { echo -e "  \033[1;33m!\033[0m $*"; }
 die()  { echo; echo -e "\033[1;31m✗ $*\033[0m"; exit 1; }
 
+# Run a command as the app's user, with the app's own Node.js and pm2 first in PATH.
+as_app() { sudo -u "$APP_USER" -H env PATH="$APP_PATH" "$@"; }
+
 [ "$(id -u)" -eq 0 ] || die "Please run as root:  sudo bash deploy/setup-vps.sh $DOMAIN"
 [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "Give the web address, e.g.:  bash deploy/setup-vps.sh birthdays.yourdomain.com"
-[ -f "$APP_DIR/ecosystem.config.cjs" ] || die "Run this from inside the cloned project folder."
+[ -f "$APP_DIR/ecosystem.config.cjs" ] || die "Run this from inside the downloaded project folder."
 
 # Set KEY=VALUE in server/.env. Values with special characters are put in 'single quotes',
 # otherwise the app would read "abc#123" as "abc" (# starts a comment in .env files).
@@ -60,9 +70,19 @@ ok "$PRETTY_NAME"
 if systemctl is-active --quiet apache2 2>/dev/null; then
   die "Apache is running on this server, but this setup uses nginx. Stop here and ask Claude."
 fi
+if command -v nginx >/dev/null 2>&1; then
+  if ! NGINX_TEST="$(nginx -t 2>&1)"; then
+    echo "$NGINX_TEST"
+    die "nginx's current settings already have an error (above) — nothing was changed. Fix that first, or send this screen to Claude."
+  fi
+  ok "nginx settings are healthy"
+  OTHER_SITES="$(grep -RlsFw -- "$DOMAIN" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null | grep -v '/birthday-app$' || true)"
+  [ -z "$OTHER_SITES" ] || die "Another nginx site already uses $DOMAIN ($OTHER_SITES). Choose another address, or ask Claude."
+  ok "no other website uses $DOMAIN"
+fi
 APP_RUNNING=no
-if id "$APP_USER" &>/dev/null && command -v pm2 >/dev/null; then
-  PM2_LIST="$(sudo -u "$APP_USER" -H pm2 jlist 2>/dev/null || true)"
+if id "$APP_USER" &>/dev/null && [ -x "$NODE_DIR/bin/pm2" ]; then
+  PM2_LIST="$(as_app pm2 jlist 2>/dev/null || true)"
   [[ "$PM2_LIST" == *'"name":"birthday-app"'* ]] && APP_RUNNING=yes
 fi
 if [ -f "$ENV_FILE" ] && [ -n "$(get_env PORT)" ]; then PORT="$(get_env PORT)"; fi
@@ -73,25 +93,64 @@ fi
 ok "the app will use port $PORT (reachable only from this server)"
 
 # ---------------------------------------------------------------------
-step "2/8 Installing system programs (nginx, git, certbot …)"
+step "2/8 System programs (only missing ones are added; nothing is upgraded)"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
-apt-get install -y curl git nginx build-essential python3 sqlite3 ca-certificates certbot python3-certbot-nginx
-ok "system programs ready"
-
-if command -v node >/dev/null; then
-  NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-  if [ "$NODE_MAJOR" -lt 22 ]; then
-    die "Node.js $(node -v) is already installed (maybe used by another app). This app needs Node 22 or newer. Ask Claude before upgrading it."
-  fi
-  ok "Node.js $(node -v) already installed"
-else
-  curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
-  apt-get install -y nodejs
-  ok "Node.js $(node -v) installed"
+PKGS=()
+need() { command -v "$1" >/dev/null 2>&1 || PKGS+=("$2"); }
+need curl curl
+need git git
+need nginx nginx
+need sqlite3 sqlite3
+need xz xz-utils
+need python3 python3
+need make build-essential
+need g++ build-essential
+[ -f /etc/ssl/certs/ca-certificates.crt ] || PKGS+=(ca-certificates)
+if ! command -v certbot >/dev/null 2>&1; then
+  PKGS+=(certbot python3-certbot-nginx)
+elif dpkg -s certbot >/dev/null 2>&1 && ! dpkg -s python3-certbot-nginx >/dev/null 2>&1; then
+  PKGS+=(python3-certbot-nginx)
 fi
-command -v pm2 >/dev/null || npm install -g pm2
-ok "pm2 ready"
+if [ "${#PKGS[@]}" -gt 0 ]; then
+  echo "  adding: ${PKGS[*]}"
+  apt-get update -y
+  apt-get install -y --no-upgrade "${PKGS[@]}"
+fi
+ok "system programs ready (the ones already installed were kept as they are)"
+
+SYSTEM_NODE="$(command -v node >/dev/null 2>&1 && node -v || echo "none")"
+if [ -x "$NODE_DIR/bin/node" ] && [ "$("$NODE_DIR/bin/node" -p 'process.versions.node.split(".")[0]')" = "$NODE_MAJOR_WANTED" ]; then
+  ok "this app's Node.js is already in $NODE_DIR"
+else
+  case "$(uname -m)" in
+    x86_64)  NODE_ARCH=x64 ;;
+    aarch64) NODE_ARCH=arm64 ;;
+    *) die "Unknown processor type: $(uname -m). Ask Claude." ;;
+  esac
+  NODE_BASE="https://nodejs.org/dist/latest-v$NODE_MAJOR_WANTED.x"
+  SUMS="$(curl -fsSL "$NODE_BASE/SHASUMS256.txt")" || die "Could not reach nodejs.org. Check the internet connection and run the script again."
+  NODE_FILE="$(awk -v re="^node-v[0-9.]+-linux-$NODE_ARCH[.]tar[.]xz\$" '$2 ~ re { print $2; exit }' <<<"$SUMS")"
+  NODE_SUM="$(awk -v f="$NODE_FILE" '$2 == f { print $1; exit }' <<<"$SUMS")"
+  [ -n "$NODE_FILE" ] && [ -n "$NODE_SUM" ] || die "Could not find Node.js $NODE_MAJOR_WANTED for this server on nodejs.org."
+  TMP_DIR="$(mktemp -d)"
+  echo "  downloading $NODE_FILE from nodejs.org …"
+  curl -fsSL "$NODE_BASE/$NODE_FILE" -o "$TMP_DIR/$NODE_FILE"
+  echo "$NODE_SUM  $TMP_DIR/$NODE_FILE" | sha256sum -c --status - \
+    || { rm -rf "$TMP_DIR"; die "The Node.js download is damaged (checksum does not match). Run the script again."; }
+  mkdir -p "$TMP_DIR/node"
+  tar -xJf "$TMP_DIR/$NODE_FILE" -C "$TMP_DIR/node" --strip-components=1
+  chown -R root:root "$TMP_DIR/node"
+  chmod 755 "$TMP_DIR/node"
+  rm -rf "$NODE_DIR"
+  mv "$TMP_DIR/node" "$NODE_DIR"
+  rm -rf "$TMP_DIR"
+fi
+export PATH="$NODE_DIR/bin:$PATH"
+ok "Node.js $(node -v) for this app only (the system's Node.js, $SYSTEM_NODE, is not changed)"
+if [ ! -x "$NODE_DIR/bin/pm2" ]; then
+  npm install -g --prefix "$NODE_DIR" pm2 --no-audit --no-fund
+fi
+ok "pm2 ready (this app's own copy; other pm2 apps are not touched)"
 
 # ---------------------------------------------------------------------
 step "3/8 Creating the user \"$APP_USER\" that runs the app"
@@ -105,7 +164,7 @@ fi
 # ---------------------------------------------------------------------
 step "4/8 Installing and building the app (1–3 minutes)"
 cd "$APP_DIR"
-npm install --no-audit --no-fund
+npm ci --no-audit --no-fund
 npm run build
 npm test
 ok "app built — all tests passed"
@@ -153,18 +212,19 @@ chmod 640 "$ENV_FILE"
   echo '#!/usr/bin/env bash'
   echo "APP_DIR='$APP_DIR'"
   echo "APP_USER='$APP_USER'"
+  echo "export PATH='$NODE_DIR/bin':\"\$PATH\""
   cat <<'EOF'
 set -euo pipefail
 ENV_FILE="$APP_DIR/server/.env"
-pm2u() { sudo -u "$APP_USER" -H pm2 "$@"; }
+pm2u() { sudo -u "$APP_USER" -H env PATH="$PATH" pm2 "$@"; }
 case "${1:-help}" in
   status)   pm2u status ;;
   logs)     pm2u logs birthday-app --lines 100 ;;
   restart)  pm2u restart birthday-app --update-env ;;
   update)
     cd "$APP_DIR"
-    git pull
-    npm install --no-audit --no-fund
+    git pull --ff-only
+    npm ci --no-audit --no-fund
     npm run build
     chown -R "$APP_USER:$APP_USER" server/data
     pm2u restart birthday-app --update-env
@@ -189,7 +249,7 @@ case "${1:-help}" in
   reset-password)
     shift
     cd "$APP_DIR/server"
-    sudo -u "$APP_USER" -H node scripts/reset-password.js "$@" ;;
+    sudo -u "$APP_USER" -H env PATH="$PATH" node scripts/reset-password.js "$@" ;;
   *)
     cat <<'HELP'
 birthday status            is the app running?
@@ -215,8 +275,33 @@ ok "\"birthday\" command installed (type: birthday help) + daily backup"
 
 # ---------------------------------------------------------------------
 step "6/8 Starting the app with pm2"
-sudo -u "$APP_USER" -H bash -c "cd '$APP_DIR' && pm2 startOrReload ecosystem.config.cjs --update-env && pm2 save"
-pm2 startup systemd -u "$APP_USER" --hp "$APP_HOME" >/dev/null
+as_app bash -c "cd '$APP_DIR' && pm2 startOrReload ecosystem.config.cjs --update-env && pm2 save"
+# Start again after a reboot: the same service file "pm2 startup" makes, written here so that
+# root's own pm2 (if other apps use it) is never contacted.
+cat > "$PM2_UNIT" <<EOF
+[Unit]
+Description=pm2 for the Birthday Wishes app (user $APP_USER)
+After=network.target
+
+[Service]
+Type=forking
+User=$APP_USER
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+Environment=PATH=$APP_PATH
+Environment=PM2_HOME=$APP_HOME/.pm2
+PIDFile=$APP_HOME/.pm2/pm2.pid
+Restart=on-failure
+ExecStart=$NODE_DIR/bin/pm2 resurrect
+ExecReload=$NODE_DIR/bin/pm2 reload all
+ExecStop=$NODE_DIR/bin/pm2 kill
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable "pm2-$APP_USER" >/dev/null 2>&1
 for _ in $(seq 1 20); do
   curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break
   sleep 1
@@ -249,11 +334,15 @@ server {
 }
 EOF
 fi
-ln -sf "$NGINX_SITE" /etc/nginx/sites-enabled/birthday-app
-nginx -t
-systemctl enable --now nginx >/dev/null 2>&1 || true
+ln -sf "$NGINX_SITE" "$NGINX_LINK"
+if ! NGINX_TEST="$(nginx -t 2>&1)"; then
+  echo "$NGINX_TEST"
+  rm -f "$NGINX_LINK"
+  die "nginx did not accept the new site, so it was switched off again — the other websites are not affected. Send this screen to Claude."
+fi
+systemctl is-active --quiet nginx || systemctl enable --now nginx
 systemctl reload nginx
-ok "nginx: $DOMAIN → app"
+ok "nginx: $DOMAIN → app (other websites unchanged)"
 
 # ---------------------------------------------------------------------
 step "8/8 Free HTTPS certificate"
@@ -267,8 +356,9 @@ elif [ -z "$DNS_IP" ]; then
   warn "$DOMAIN does not point anywhere yet."
 elif ! grep -qw "$DNS_IP" <<<"$SERVER_IPS"; then
   warn "$DOMAIN points to $DNS_IP, but this server's address is: $SERVER_IPS"
+  warn "(on Cloudflare the record must be grey-cloud \"DNS only\")"
 else
-  echo "  certbot will ask for an email (for expiry warnings) and for you to accept Let's Encrypt's terms."
+  echo "  certbot may ask for an email (for expiry warnings) and to accept Let's Encrypt's terms."
   if certbot --nginx -d "$DOMAIN" --redirect; then HTTPS=yes; fi
 fi
 

@@ -156,37 +156,41 @@ A send counts as **failed** if the HTTP status is not 2xx, or the reply contains
 
 It works like putting a website online, with one difference: this app is a **program that keeps
 running** (it sends the wishes at 08:00 every day). The setup script installs what that needs
-(Node.js, pm2, an nginx site, HTTPS) and **does not touch other websites** on the server.
+(its own Node.js 24 in `/opt/birthday-node`, its own pm2, one nginx site, HTTPS) and is made for a
+**shared server**: other websites, the system's Node.js and other pm2 apps are not changed, and
+programs that are already installed (nginx, certbot …) are not upgraded.
 
 You type the commands in the VPS **web console** (hPanel → VPS → Browser terminal), as root.
 
-### 4.1 Code on GitHub (private repository)
-Create an empty **Private** repository on github.com (no README), then on your PC, in the project folder:
-```powershell
-git remote add origin https://github.com/<you>/<repo>.git
-git push -u origin main
-```
-`.env`, the database and `node_modules` are never uploaded (see `.gitignore`).
+### 4.1 Code on GitHub
+Repository: https://github.com/Turiya-14/Dr.-Annadate-B-day-Automation- (public is fine: `.env`,
+the database, the Excel files and `node_modules` are never uploaded — see `.gitignore`).
+After changing code on your PC: `git add .` → `git commit -m "…"` → `git push`, then `birthday update` on the VPS.
 
 ### 4.2 DNS record
 In your domain's DNS add an **A record**: `birthdays` → `<VPS IP>` (takes 5–30 minutes).
+On **Cloudflare**, set the record to **DNS only (grey cloud)**, otherwise HTTPS cannot be set up.
 No domain? Use the VPS's free Hostinger name `srvXXXXXX.hstgr.cloud` (hPanel → VPS → Overview).
 
-### 4.3 Let the VPS read the private repository (once)
+### 4.3 Download the code (once)
 ```bash
 apt update && apt install -y git
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
+git clone https://github.com/Turiya-14/Dr.-Annadate-B-day-Automation-.git /var/www/birthday-app
+cd /var/www/birthday-app
+```
+
+### 4.4 Only if the repository is made private later
+The VPS then needs a read-only "deploy key" for `birthday update` to keep working:
+```bash
 ssh-keygen -t ed25519 -N "" -C "vps-deploy" -f ~/.ssh/birthday_deploy
 cat ~/.ssh/birthday_deploy.pub
 ```
 Copy the line it prints → GitHub repo → **Settings → Deploy keys → Add deploy key** (title `vps`,
-leave "Allow write access" **off**) → **Add key**.
-
-### 4.4 Download the code
+leave "Allow write access" **off**) → **Add key**. Then:
 ```bash
-GIT_SSH_COMMAND="ssh -i ~/.ssh/birthday_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone git@github.com:<you>/<repo>.git /var/www/birthday-app
 cd /var/www/birthday-app
 git config core.sshCommand "ssh -i ~/.ssh/birthday_deploy -o IdentitiesOnly=yes"
+git remote set-url origin git@github.com:Turiya-14/Dr.-Annadate-B-day-Automation-.git
 ```
 
 ### 4.5 Run the setup script
