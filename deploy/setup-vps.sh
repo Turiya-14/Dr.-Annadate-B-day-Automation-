@@ -173,39 +173,62 @@ chown -R "$APP_USER:$APP_USER" "$APP_DIR/server/data"
 
 # ---------------------------------------------------------------------
 step "5/8 Settings file (server/.env)"
+# Every answer that is still missing is asked for — also when an earlier run was interrupted.
 if [ ! -f "$ENV_FILE" ]; then
   cp "$APP_DIR/server/.env.example" "$ENV_FILE"
-  set_env PORT "$PORT"
+  set_env DRY_RUN true
+  ok "server/.env created — TEST MODE is on (nothing is sent until you run: birthday go-live)"
+else
+  ok "server/.env exists — only missing answers are asked for"
+fi
+chown root:"$APP_USER" "$ENV_FILE"
+chmod 640 "$ENV_FILE"
+set_env PORT "$PORT"
+set_env HOST 127.0.0.1
+set_env NODE_ENV production
+JWT_NOW="$(get_env JWT_SECRET)"
+if [ "${#JWT_NOW}" -lt 32 ] || [[ "$JWT_NOW" == *change-me* ]]; then
   set_env JWT_SECRET "$(node -e 'console.log(require("crypto").randomBytes(48).toString("hex"))')"
+fi
+unset JWT_NOW
+
+PW_NOW="$(get_env ADMIN_PASSWORD)"
+if [ -z "$PW_NOW" ] || [[ "$PW_NOW" == *change-me* ]]; then
   echo "  Choose the password for logging in to the app (at least 8 characters, typing is hidden):"
   while true; do
     read -rsp "    Password: " P1; echo
     read -rsp "    Again:    " P2; echo
-    if [ "${#P1}" -ge 8 ] && [ "$P1" = "$P2" ] && [[ "$P1" != *"'"* ]]; then break; fi
+    if [ "${#P1}" -ge 8 ] && [ "$P1" = "$P2" ] && [[ "$P1" != *"'"* ]] && [[ "$P1" != *change-me* ]]; then break; fi
     warn "the two passwords differ, are shorter than 8 characters, or contain the ' character — try again"
   done
-  set_env ADMIN_PASSWORD "$P1"; unset P1 P2
+  set_env ADMIN_PASSWORD "$P1"
+  # Also store it in the app's database, in case the app already started once with the sample password.
+  printf '%s' "$P1" | (cd "$APP_DIR/server" && as_app node scripts/reset-password.js --stdin) >/dev/null \
+    || die "Could not store the password in the app's database. Send this screen to Claude."
+  unset P1 P2
+  ok "app password set (user name: admin)"
+fi
+unset PW_NOW
+
+if [ -z "$(get_env TURIYA_API_KEY)" ]; then
   while true; do
     read -rsp "  Paste the Turiya API key (hidden), then press Enter: " TKEY; echo
     if [ "${#TKEY}" -ge 8 ]; then break; fi
     warn "that looks too short — paste the key again"
   done
   set_env TURIYA_API_KEY "$TKEY"; unset TKEY
+  ok "Turiya API key saved"
+fi
+
+if [ -z "$(get_env WABA_NUMBER)" ]; then
   while true; do
     read -rp "  WhatsApp Business (WABA) number — digits with 91, e.g. 919876543210: " WABA
     if [[ "$WABA" =~ ^[0-9]{10,15}$ ]]; then break; fi
     warn "digits only, with country code"
   done
   set_env WABA_NUMBER "$WABA"
-  set_env DRY_RUN true
-  ok "server/.env created — TEST MODE is on (nothing is sent until you run: birthday go-live)"
-else
-  ok "server/.env already exists — kept as it is"
+  ok "WABA number saved"
 fi
-set_env HOST 127.0.0.1
-set_env NODE_ENV production
-chown root:"$APP_USER" "$ENV_FILE"
-chmod 640 "$ENV_FILE"
 
 # Everyday command:  birthday status | logs | restart | update | go-live | test-mode | backup
 {
@@ -349,6 +372,7 @@ step "8/8 Free HTTPS certificate"
 SERVER_IPS="$(hostname -I || true)"
 DNS_IP="$(getent ahostsv4 "$DOMAIN" | awk 'NR==1 {print $1}' || true)"
 HTTPS=no
+CERTBOT_FAILED=no
 if grep -q "ssl_certificate" "$NGINX_SITE"; then
   ok "HTTPS already set up"
   HTTPS=yes
@@ -358,14 +382,24 @@ elif ! grep -qw "$DNS_IP" <<<"$SERVER_IPS"; then
   warn "$DOMAIN points to $DNS_IP, but this server's address is: $SERVER_IPS"
   warn "(on Cloudflare the record must be grey-cloud \"DNS only\")"
 else
+  # Only one certbot may run at a time (e.g. the server's automatic renewal) — wait up to 3 minutes.
+  if pgrep -x certbot >/dev/null 2>&1; then
+    echo "  another certbot run on this server is busy — waiting for it to finish …"
+    for _ in $(seq 1 36); do pgrep -x certbot >/dev/null 2>&1 || break; sleep 5; done
+  fi
   echo "  certbot may ask for an email (for expiry warnings) and to accept Let's Encrypt's terms."
-  if certbot --nginx -d "$DOMAIN" --redirect; then HTTPS=yes; fi
+  if certbot --nginx -d "$DOMAIN" --redirect; then HTTPS=yes; else CERTBOT_FAILED=yes; fi
 fi
 
 echo
 echo -e "\033[1;32m══════════════════ Setup finished ══════════════════\033[0m"
 if [ "$HTTPS" = yes ]; then
   echo "  Open:  https://$DOMAIN   (log in as: admin)"
+elif [ "$CERTBOT_FAILED" = yes ]; then
+  echo "  HTTPS is not set up yet: certbot stopped (its reason is printed above)."
+  echo "  The DNS record is fine. Try again in a few minutes with:"
+  echo "      certbot --nginx -d $DOMAIN --redirect"
+  echo "  Until then, do not log in (the password would travel unencrypted)."
 else
   echo "  HTTPS is not set up yet. Add/fix the DNS \"A\" record:"
   echo "      $DOMAIN  →  $(echo "$SERVER_IPS" | awk '{print $1}')"

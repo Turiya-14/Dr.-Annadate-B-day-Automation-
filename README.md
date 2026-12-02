@@ -200,7 +200,9 @@ bash deploy/setup-vps.sh birthdays.yourdomain.com
 It asks for three things: a **password for the app**, the **Turiya API key**, the **WABA number**.
 It finishes in **test mode** (nothing is sent). If the DNS record already works it also gets the
 free HTTPS certificate (certbot asks for an email and to accept Let's Encrypt's terms); if not, it
-prints the one `certbot` command to run later. Running the script again is safe.
+prints the one `certbot` command to run later. Running the script again is safe: if a run was
+interrupted (for example the browser page was refreshed), just run it again — it asks for whatever
+is still missing. **Don't refresh the web console page while it runs.**
 
 ### 4.6 Load the data and test
 1. Open **https://birthdays.yourdomain.com** and log in (`admin` + the password you chose).
